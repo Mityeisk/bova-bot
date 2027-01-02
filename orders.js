@@ -1,5 +1,10 @@
 const directions = new Set(["m2b", "b2m", "payout_m2b", "payout_b2m"]);
 
+function getChatId(env, pair) {
+  const id = env[`${pair}_CHAT_ID`]?.trim();
+  return /^-[1-9]\d*$/.test(id) ? id : null;
+}
+
 function code(value) {
   const text = (value || "—")
     .replaceAll("&", "&amp;")
@@ -56,8 +61,8 @@ async function sendReceipt(ctx, messages, getExternalID, env) {
   }
 
   const pair = `${result.project}_${result.currency}`;
-  const destinationChatId = env[`${pair}_CHAT_ID`]?.trim();
-  if (!/^-[1-9]\d*$/.test(destinationChatId)) {
+  const destinationChatId = getChatId(env, pair);
+  if (!destinationChatId) {
     await ctx.reply(`❗️Для ${pair} не настроен чат. Чек не отправлен.`, reply);
     return;
   }
@@ -101,6 +106,34 @@ async function sendReceipt(ctx, messages, getExternalID, env) {
 }
 
 export function registerOrderHandlers(bot, getExternalID, env) {
+  bot.command("message", async (ctx) => {
+    const reply = { reply_to_message_id: ctx.message.message_id };
+    const match = ctx.match.trim().match(/^([a-z][a-z0-9]*)\s+([a-z]{3})\s+(.+)$/is);
+    if (!match) {
+      await ctx.reply(
+        "Формат: /message <проект> <валюта> <текст>\nПример: /message SLOTT RUB Проверьте платёж",
+        reply
+      );
+      return;
+    }
+
+    const [, project, currency, text] = match;
+    const pair = `${project}_${currency}`.toUpperCase();
+    const chatId = getChatId(env, pair);
+    if (!chatId) {
+      await ctx.reply(`❗️Для ${pair} не настроен чат. Сообщение не отправлено.`, reply);
+      return;
+    }
+
+    try {
+      await ctx.api.sendMessage(chatId, text);
+    } catch {
+      await ctx.reply(`❗️Не удалось отправить сообщение в чат ${pair}.`, reply);
+      return;
+    }
+    await ctx.reply(`🟢Сообщение отправлено в чат ${pair}.`, reply);
+  });
+
   bot.command("details", async (ctx) => {
     const reply = { reply_to_message_id: ctx.message.message_id };
     const orders = ctx.match.trim().split(/\s+/).filter(Boolean);

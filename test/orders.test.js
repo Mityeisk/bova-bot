@@ -38,10 +38,10 @@ function setup(env = chats) {
     update_id: ++number,
     message: { chat: { id: -100 }, message_id: number, ...message },
   });
-  const details = (text) => send({
-    text, entities: [{ type: "bot_command", offset: 0, length: "/details".length }],
+  const command = (text) => send({
+    text, entities: [{ type: "bot_command", offset: 0, length: text.split(/\s/)[0].length }],
   });
-  return { calls, lookups, send, details };
+  return { calls, lookups, send, details: command, command, bot };
 }
 
 test("/details сохраняет порядок, указывает проект и валюту каждого ордера", async () => {
@@ -128,14 +128,42 @@ test("без корректного ID канала доступен тольк�
   }
 });
 
-test("неподдерживаемая команда не пересылает текст и не запускает поиск", async () => {
-  const { calls, lookups, send } = setup();
-  await send({
-    text: "/message текст",
-    entities: [{ type: "bot_command", offset: 0, length: 8 }],
-  });
-  assert.deepEqual(calls, []);
+test("/message выбирает точную пару и отправляет только текст без поиска", async () => {
+  const { calls, lookups, command } = setup();
+  await command("/message LEON ARS Проверьте  платёж\nID <123>");
+  await command("/message@test_bot slott   rub  Второй запрос");
+  assert.deepEqual(calls.map(({ chat_id }) => chat_id), ["-201", -100, "-202", -100]);
+  assert.equal(calls[0].text, "Проверьте  платёж\nID <123>");
+  assert.equal(calls[2].text, "Второй запрос");
+  assert.equal(calls[1].reply_to_message_id, 1);
+  assert.match(calls[1].text, /отправлено.*LEON_ARS/);
   assert.deepEqual(lookups, []);
+});
+
+test("/message не отправляет сообщение при ошибке формата или отсутствии чата", async () => {
+  const { calls, lookups, command } = setup({ ...chats, LEON_USD_CHAT_ID: "wrong" });
+  for (const text of ["/message", "/message текст", "/message LEON RUB  ", "/message LEON_RUB текст"]) {
+    await command(text);
+    assert.match(calls.at(-1).text, /Формат/);
+  }
+  await command("/message SLOTT TRY Текст");
+  await command("/message LEON USD Текст");
+  assert.match(calls.at(-2).text, /SLOTT_TRY.*не отправлено/);
+  assert.match(calls.at(-1).text, /LEON_USD.*не отправлено/);
+  assert.ok(calls.every(({ chat_id }) => chat_id === -100));
+  assert.deepEqual(lookups, []);
+});
+
+test("/message сообщает оператору об ошибке Telegram", async () => {
+  const { calls, command, bot } = setup();
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    if (payload.chat_id === "-202") throw new Error("Telegram error");
+    return prev(method, payload, signal);
+  });
+  await command("/message SLOTT RUB Текст");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].chat_id, -100);
+  assert.match(calls[0].text, /Не удалось.*SLOTT_RUB/);
 });
 
 test("если совпадения нет, чек не пересылается", async () => {

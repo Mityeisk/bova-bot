@@ -8,7 +8,10 @@ const senderChatId = process.env.SENDER_CHAT_ID;
 const getExternalID = createBovaSearch(process.env);
 
 bot.api.setMyCommands(
-  [{ command: "details", description: "Запросить реквизиты по ID" }],
+  [
+    { command: "details", description: "Запросить реквизиты по ID" },
+    { command: "message", description: "Отправить текст — /message ПРОЕКТ ВАЛЮТА текст" },
+  ],
   {
     scope: {
       type: "chat",
